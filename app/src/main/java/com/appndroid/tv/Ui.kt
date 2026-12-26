@@ -75,7 +75,7 @@ private fun Focusable(
     selected: Boolean = false,
     lift: Float = 1.04f,
     background: Color = CardColor,
-    content: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) lift else 1f, label = "foco")
