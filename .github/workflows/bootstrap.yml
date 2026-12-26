@@ -12,6 +12,7 @@ jobs:
           unzip -o appndroid-tv.zip
           ls -la
           ls -la .github/workflows/
+          mv .github/workflows/build.yml ./build-workflow.txt
       - name: Commit extracted files
         run: |
           git config user.name "github-actions[bot]"
