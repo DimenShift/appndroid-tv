@@ -53,6 +53,28 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
     var kidMode by mutableStateOf(prefs.getBoolean("kidMode", false)); private set
     var lastKey by mutableStateOf("Nenhum")
     var unused by mutableStateOf<Set<String>>(emptySet()); private set
+    // Ponte com o app auxiliar do celular.
+    var remoteCode by mutableStateOf<String?>(null)
+    var remoteSection by mutableStateOf<String?>(null)
+    var remoteDetailId by mutableStateOf<String?>(null)
+    var remoteQuery by mutableStateOf("")
+    var remoteBack by mutableStateOf(0)
+    private val remoteSecret: String = prefs.getString("remoteSecret", null) ?: run {
+        val bytes = ByteArray(6).also { java.security.SecureRandom().nextBytes(it) }
+        bytes.joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("remoteSecret", it).apply() }
+    }
+    fun appContext(): Context = context
+    fun logHistory(action: String, name: String) {
+        runCatching {
+            val arr = org.json.JSONArray(prefs.getString("history", "[]"))
+            val out = org.json.JSONArray()
+            out.put(org.json.JSONObject().put("action", action).put("name", name).put("at", System.currentTimeMillis()))
+            for (i in 0 until minOf(arr.length(), 99)) out.put(arr.getJSONObject(i))
+            prefs.edit().putString("history", out.toString()).apply()
+        }
+    }
+    fun historyJson(): org.json.JSONArray =
+        runCatching { org.json.JSONArray(prefs.getString("history", "[]")) }.getOrDefault(org.json.JSONArray())
 
     private fun saved(key: String) = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
 
@@ -112,6 +134,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFavorite(id: String) {
         favorites = if (id in favorites) favorites - id else favorites + id
+        logHistory(if (id in favorites) "Favoritou" else "Desfavoritou", (apps + github).firstOrNull { it.id == id }?.name ?: id)
         prefs.edit().putStringSet("fav:$account", favorites).apply()
     }
 
@@ -160,6 +183,7 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         refreshInstalled()
         reload(false)
         savedRepos().forEach { addGitHub(it) }
+        RemoteServer(this, remoteSecret).start()
     }
 
     fun enabled(repo: Repo) = prefs.getBoolean("repo:${repo.key}", true)
@@ -244,11 +268,12 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
         val pm = context.packageManager
         val intent = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName)
         if (intent == null) message = "Este app não tem tela para abrir."
-        else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        else { logHistory("Abriu", installed[packageName]?.name ?: packageName); context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     fun download(app: StoreApp, apk: Apk) {
         if (downloads[app.id]?.running == true) return
+        logHistory("Baixou", app.name)
         if (app.source == "Google Play") { downloadPlay(app); return }
         val chosen = app.copy(apks = listOf(apk))
         if (apk.size * 2 > freeSpace()) { message = "Sem espaço para ${app.name}."; return }

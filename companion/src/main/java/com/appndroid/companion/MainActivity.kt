@@ -1,100 +1,144 @@
 package com.appndroid.companion
 
-import android.app.Activity
-import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.webkit.CookieManager
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
-import java.io.DataOutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.security.MessageDigest
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
-import kotlin.concurrent.thread
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-class MainActivity : Activity() {
-    private val main = Handler(Looper.getMainLooper())
-
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        home("", intent?.data?.getQueryParameter("c").orEmpty())
-    }
-
-    private fun home(status: String, code: String) {
-        main.removeCallbacksAndMessages(null)
-        val field = EditText(this).apply { hint = "Código mostrado na TV"; setText(code); setSingleLine() }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
-            addView(TextView(context).apply { text = "Appndroid TV: login pelo celular\n$status"; textSize = 20f })
-            addView(field)
-            addView(Button(context).apply { text = "Continuar"; setOnClickListener { confirm(field.text.toString().trim()) } })
-        })
-    }
-
-    private fun confirm(code: String) {
-        val parts = code.split(":")
-        val port = parts.getOrNull(1)?.toIntOrNull()
-        // Só aceita endereços numéricos da rede local.
-        val local = parts.size == 3 && parts[0].matches(Regex("[0-9.]+")) &&
-            runCatching { InetAddress.getByName(parts[0]).isSiteLocalAddress }.getOrDefault(false)
-        if (!local || port == null || port !in 1..65535) return home("Código inválido.", code)
-        AlertDialog.Builder(this)
-            .setTitle("Enviar acesso da conta?")
-            .setMessage("A TV em ${parts[0]} vai poder usar sua conta no Google Play. O acesso não é oficial e a conta pode ser bloqueada. Continue só se o código está na SUA TV.")
-            .setPositiveButton("Continuar") { _, _ -> login(parts[0], port, parts[2]) }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun login(host: String, port: Int, secret: String) {
-        val cookies = CookieManager.getInstance()
-        cookies.removeAllCookies(null)
-        val web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.userAgentString = settings.userAgentString.replace("; wv", "")
-            webViewClient = WebViewClient()
-            loadUrl("https://accounts.google.com/EmbeddedSetup")
+        val holder = Holder(this)
+        val data = intent?.data
+        val code = data?.getQueryParameter("c").orEmpty()
+        when (data?.host) {
+            "remote" -> if (code.isNotEmpty()) holder.connect(code)
+            "pair" -> { holder.page = "login"; holder.sharedText = code }
         }
-        setContentView(web)
-        main.post(object : Runnable {
-            override fun run() {
-                val token = cookies.getCookie("https://accounts.google.com")?.split(";")
-                    ?.map { it.trim() }?.firstOrNull { it.startsWith("oauth_token=") }?.substringAfter('=')
-                if (token == null) {
-                    main.postDelayed(this, 1000)
-                    return
-                }
-                cookies.removeAllCookies(null)
-                web.destroy()
-                home("Enviando...", "")
-                send(host, port, secret, token)
-            }
-        })
+        if (intent?.action == Intent.ACTION_SEND) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if (text.isNotEmpty()) { holder.sharedText = text; holder.page = "send" }
+        }
+        setContent { App(holder) }
     }
+}
 
-    private fun send(host: String, port: Int, secret: String, token: String) = thread {
-        val ok = runCatching {
-            val key = SecretKeySpec(MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()), "AES")
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
-            val data = cipher.iv + cipher.doFinal(token.toByteArray())
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 8000)
-                socket.soTimeout = 8000
-                DataOutputStream(socket.getOutputStream()).apply { writeInt(data.size); write(data); flush() }
-                socket.getInputStream().read() == 1
+@Composable
+fun App(h: Holder) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (h.themeMode) { 1 -> false; 2 -> true; else -> systemDark }
+    val p = palette(dark)
+    LaunchedEffect(Unit) { if (h.paired) h.loadAll() }
+    BackHandler(h.page != null) { h.page = null; h.detail = null }
+
+    Box(Modifier.fillMaxSize()) {
+        Backdrop(p)
+        AnimatedContent(h.page ?: "tab${h.tab}", transitionSpec = {
+            (fadeIn() + slideInHorizontally { it / 6 }) togetherWith fadeOut()
+        }, label = "tela") { screen ->
+            when {
+                screen == "connect" -> ConnectPage(p, h)
+                screen == "login" -> LoginPage(p, h)
+                screen == "remote" -> RemotePage(p, h)
+                screen == "send" -> SendPage(p, h)
+                screen == "history" -> HistoryPage(p, h)
+                screen == "detail" -> DetailPage(p, h)
+                h.tab == 0 -> HomeTab(p, h)
+                h.tab == 1 -> SearchTab(p, h)
+                h.tab == 2 -> TvTab(p, h)
+                h.tab == 3 -> FavoritesTab(p, h)
+                else -> SettingsTab(p, h)
             }
-        }.getOrDefault(false)
-        main.post { home(if (ok) "Enviado. Veja a TV." else "Não chegou à TV. Gere um código novo.", "") }
+        }
+        if (h.page == null) TabBar(p, h, Modifier.align(Alignment.BottomCenter))
+        h.message?.let { msg ->
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = if (h.page == null) 104.dp else 34.dp)
+                .padding(horizontal = 24.dp).shadow(16.dp, RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50)).background(p.cardSolid.copy(alpha = 0.94f))
+                .border(0.7.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                .padding(horizontal = 18.dp, vertical = 11.dp)) {
+                Text(msg, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        h.sendProgress?.let { progress ->
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp).padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(20.dp)).background(p.cardSolid.copy(alpha = 0.95f)).padding(16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("Enviando APK pra TV… ${(progress * 100).toInt()}%", color = p.text, fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = p.blue)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TabBar(p: Palette, h: Holder, modifier: Modifier) {
+    val tabs = listOf(
+        Glyph.Home to "Início", Glyph.Search to "Buscar", Glyph.Tv to "TV",
+        Glyph.Heart to "Favoritos", Glyph.Gear to "Ajustes",
+    )
+    Row(modifier.padding(horizontal = 18.dp, vertical = 18.dp).shadow(22.dp, RoundedCornerShape(34.dp))
+        .clip(RoundedCornerShape(34.dp)).background(p.card)
+        .border(0.7.dp, Color.White.copy(alpha = if (p.dark) 0.16f else 0.7f), RoundedCornerShape(34.dp))
+        .padding(6.dp)) {
+        tabs.forEachIndexed { i, (glyph, label) ->
+            val active = h.tab == i
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(28.dp))
+                .background(if (active) p.blue.copy(alpha = if (p.dark) 0.28f else 0.14f) else Color.Transparent)
+                .then(pressScale { h.tab = i; if (i == 2 || i == 3) h.loadAll() }.first)
+                .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    GlyphIcon(glyph, if (active) p.blue else p.secondary, Modifier.size(24.dp), filled = active)
+                    if (i == 2 && h.updates.isNotEmpty()) {
+                        Box(Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-3).dp)
+                            .clip(CircleShape).background(p.red).padding(horizontal = 4.dp)) {
+                            Text("${h.updates.size}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Text(label, color = if (active) p.blue else p.secondary, fontSize = 10.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+@Composable
+fun NotPaired(p: Palette, h: Holder, what: String) {
+    GlassCard(p, Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            GlyphIcon(Glyph.Tv, p.blue, Modifier.size(44.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("Conecte sua TV", color = p.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text("$what Abra a loja Appndroid TV na TCL, entre na aba Enviar e digite aqui o código que aparece lá. Celular e TV no mesmo Wi-Fi.",
+                color = p.secondary, fontSize = 14.sp)
+            Spacer(Modifier.height(14.dp))
+            PillButton(p, "Conectar TV") { h.page = "connect" }
+        }
     }
 }

@@ -31,3 +31,7 @@ Catálogo F-Droid e IzzyOnDroid, GitHub Releases, apps de TV separados dos de ce
 - O índice é baixado por HTTPS, mas sua assinatura não é verificada.
 - Downloads param se o sistema encerrar o app.
 - `test.keystore` é uma chave pública de teste. Troque-a antes de distribuir o app.
+
+## App auxiliar do celular (1.1.0)
+
+Interface estilo iOS (Liquid Glass, barra inferior flutuante, claro/escuro) e ícone adaptive próprio. Conecta na TV pelo código da aba Enviar da loja (mesma rede Wi-Fi, loja aberta na TV) e permite: buscar no catálogo e instalar na TV, destaques, instalados (abrir/desinstalar), atualizações (uma ou todas), downloads (cancelar/instalar), favoritos sincronizados, enviar APK do celular, enviar link (inclusive pelo Compartilhar), adicionar repositório GitHub, controle da loja (abas, busca, voltar, volume), histórico, exportar/restaurar lista, atualizar catálogo, limpar APKs baixados e o login Google Play pelo celular.

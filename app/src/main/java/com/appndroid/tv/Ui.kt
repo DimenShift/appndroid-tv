@@ -124,6 +124,21 @@ fun StoreRoot(store: StoreViewModel) {
             val open: (StoreApp) -> Unit = { lastId = it.id; detail = it }
 
             LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+            LaunchedEffect(store.remoteSection) {
+                store.remoteSection?.let { name ->
+                    Section.entries.firstOrNull { it.name == name }?.let { section = it; detail = null }
+                    store.remoteSection = null
+                }
+            }
+            LaunchedEffect(store.remoteBack) {
+                if (store.remoteBack > 0) { if (detail != null) detail = null else section = Section.Tv }
+            }
+            LaunchedEffect(store.remoteDetailId) {
+                store.remoteDetailId?.let { id ->
+                    (store.github + store.apps).firstOrNull { it.id == id }?.let { open(it) }
+                    store.remoteDetailId = null
+                }
+            }
             BackHandler(detail == null && section != Section.Tv) { section = Section.Tv }
             BackHandler(detail != null) { detail = null }
 
@@ -306,7 +321,8 @@ private fun Field(value: String, label: String, onChange: (String) -> Unit, onSu
 
 @Composable
 private fun Search(store: StoreViewModel, restoreId: String?, open: (StoreApp) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(store.remoteQuery) }
+    LaunchedEffect(store.remoteQuery) { if (store.remoteQuery.isNotEmpty()) query = store.remoteQuery }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val results = remember(query, filter, store.apps, store.github.toList()) {
         val q = query.trim()
@@ -516,6 +532,20 @@ private fun SendScreen(store: StoreViewModel) {
         onDispose { server?.close() }
     }
     Title("Enviar pelo celular")
+    Note("App auxiliar (Appndroid no celular): abra o app, toque em Conectar e digite este código. Com ele você busca, instala, atualiza e controla a loja pelo celular, na mesma rede Wi-Fi.")
+    val remote = store.remoteCode
+    if (remote != null) {
+        val qrRemote = remember(remote) {
+            val bits = QRCodeWriter().encode("appndroidtv://remote?c=$remote", BarcodeFormat.QR_CODE, 400, 400)
+            val pixels = IntArray(160000) { if (bits[it % 400, it / 400]) -0x1000000 else -1 }
+            android.graphics.Bitmap.createBitmap(pixels, 400, 400, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(qrRemote, "Código do app auxiliar", Modifier.padding(12.dp).size(180.dp))
+            Text(remote, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+    } else Note("Ponte do celular iniciando... conecte a TV à rede local.")
+    Note("Ou pelo navegador do celular, sem instalar nada:")
     val url = server?.url
     if (url == null) {
         Note("Conecte a TV a uma rede local e abra esta aba de novo.")
